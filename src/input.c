@@ -351,6 +351,10 @@ void process_keypress() {
     }
     break;
 
+  case CTRL_KEY('z'):
+    editor_undo();
+    break;
+
   case CTRL_KEY('s'):
     save_file();
     break;

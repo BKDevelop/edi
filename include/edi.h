@@ -31,6 +31,23 @@ typedef struct editor_row {
   char *render;
 } editor_row;
 
+typedef struct editor_undo_entry {
+  char *text;
+  int text_len;
+  int cursor_x;
+  int cursor_y;
+  int render_cursor_x;
+  int row_offset;
+  int col_offset;
+  int number_of_rows;
+  bool file_modified;
+  int multicursor_count;
+  struct {
+    int x;
+    int y;
+  } *multicursors;
+} editor_undo_entry;
+
 struct editor_config {
   int cursor_x, cursor_y;
   int render_cursor_x;
@@ -52,6 +69,10 @@ struct editor_config {
     int y;
   } *multicursors;
   int awaiting_ctrl_k;
+
+  int undo_count;
+  int undo_capacity;
+  editor_undo_entry *undo_stack;
 
   struct termios original_terminal_state;
 };

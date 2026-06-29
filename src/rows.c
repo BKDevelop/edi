@@ -115,7 +115,108 @@ void delete_row(int at) {
   EDITOR.file_modified = true;
 }
 
+static void free_undo_entry(editor_undo_entry *entry) {
+  free(entry->text);
+  free(entry->multicursors);
+}
+
+static void restore_buffer_from_text(const char *text, int len) {
+  for (int i = 0; i < EDITOR.number_of_rows; i++)
+    free_row(&EDITOR.row[i]);
+  free(EDITOR.row);
+  EDITOR.row = NULL;
+  EDITOR.number_of_rows = 0;
+
+  const char *end = text + len;
+  const char *line_start = text;
+  while (line_start < end) {
+    const char *p = memchr(line_start, '\n', end - line_start);
+    if (!p)
+      p = end;
+    int line_len = p - line_start;
+    insert_editor_row_at(EDITOR.number_of_rows, (char *)line_start, line_len);
+    line_start = p + (p < end ? 1 : 0);
+  }
+
+  if (len == 0) {
+    EDITOR.row = NULL;
+    EDITOR.number_of_rows = 0;
+  }
+}
+
+static void restore_undo_entry(editor_undo_entry *entry) {
+  restore_buffer_from_text(entry->text, entry->text_len);
+  EDITOR.cursor_x = entry->cursor_x;
+  EDITOR.cursor_y = entry->cursor_y;
+  EDITOR.render_cursor_x = entry->render_cursor_x;
+  EDITOR.row_offset = entry->row_offset;
+  EDITOR.col_offset = entry->col_offset;
+  EDITOR.file_modified = entry->file_modified;
+  EDITOR.multicursor_count = entry->multicursor_count;
+  free(EDITOR.multicursors);
+  if (EDITOR.multicursor_count > 0) {
+    EDITOR.multicursors = malloc(sizeof(*EDITOR.multicursors) * EDITOR.multicursor_count);
+    memcpy(EDITOR.multicursors, entry->multicursors, sizeof(*EDITOR.multicursors) * EDITOR.multicursor_count);
+  } else {
+    EDITOR.multicursors = NULL;
+  }
+  EDITOR.awaiting_ctrl_k = 0;
+}
+
+static void push_undo_state(void) {
+  if (EDITOR.undo_capacity == 0) {
+    EDITOR.undo_capacity = 8;
+    EDITOR.undo_stack = malloc(sizeof(editor_undo_entry) * EDITOR.undo_capacity);
+  } else if (EDITOR.undo_count == EDITOR.undo_capacity) {
+    int new_capacity = EDITOR.undo_capacity * 2;
+    if (new_capacity > 100)
+      new_capacity = 100;
+    if (new_capacity == EDITOR.undo_capacity) {
+      free_undo_entry(&EDITOR.undo_stack[0]);
+      memmove(EDITOR.undo_stack, &EDITOR.undo_stack[1], sizeof(editor_undo_entry) * (EDITOR.undo_capacity - 1));
+      EDITOR.undo_count--;
+    } else {
+      EDITOR.undo_stack = realloc(EDITOR.undo_stack, sizeof(editor_undo_entry) * new_capacity);
+      EDITOR.undo_capacity = new_capacity;
+    }
+  }
+
+  if (EDITOR.undo_count == EDITOR.undo_capacity)
+    return;
+
+  editor_undo_entry *entry = &EDITOR.undo_stack[EDITOR.undo_count++];
+  entry->text = editor_row_to_string(&entry->text_len);
+  entry->cursor_x = EDITOR.cursor_x;
+  entry->cursor_y = EDITOR.cursor_y;
+  entry->render_cursor_x = EDITOR.render_cursor_x;
+  entry->row_offset = EDITOR.row_offset;
+  entry->col_offset = EDITOR.col_offset;
+  entry->number_of_rows = EDITOR.number_of_rows;
+  entry->file_modified = EDITOR.file_modified;
+  entry->multicursor_count = EDITOR.multicursor_count;
+  if (EDITOR.multicursor_count > 0) {
+    entry->multicursors = malloc(sizeof(*entry->multicursors) * EDITOR.multicursor_count);
+    memcpy(entry->multicursors, EDITOR.multicursors, sizeof(*entry->multicursors) * EDITOR.multicursor_count);
+  } else {
+    entry->multicursors = NULL;
+  }
+}
+
+void editor_undo() {
+  if (EDITOR.undo_count == 0) {
+    set_status_message("Nothing to undo");
+    return;
+  }
+
+  EDITOR.undo_count--;
+  editor_undo_entry entry = EDITOR.undo_stack[EDITOR.undo_count];
+  restore_undo_entry(&entry);
+  free_undo_entry(&entry);
+  set_status_message("Undo");
+}
+
 void insert_char(int c) {
+  push_undo_state();
   if (EDITOR.cursor_y == EDITOR.number_of_rows) {
     insert_editor_row_at(EDITOR.number_of_rows, "", 0);
   }
@@ -139,6 +240,7 @@ void insert_char(int c) {
 }
 
 void insert_new_line() {
+  push_undo_state();
   if (EDITOR.cursor_x == 0) {
     insert_editor_row_at(EDITOR.cursor_y, "", 0);
   } else {
@@ -162,6 +264,8 @@ void delete_char() {
 
   if (EDITOR.cursor_x == 0 && EDITOR.cursor_y == 0)
     return;
+
+  push_undo_state();
 
   editor_row *row = &EDITOR.row[EDITOR.cursor_y];
   if (EDITOR.cursor_x > 0) {

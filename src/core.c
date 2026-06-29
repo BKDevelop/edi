@@ -26,10 +26,15 @@ void init_editor() {
   EDITOR.filename = NULL;
   EDITOR.file_modified = false;
   EDITOR.quit_times = EDI_QUIT_TIMES;
+  EDITOR.undo_count = 0;
+  EDITOR.undo_capacity = 0;
+  EDITOR.undo_stack = NULL;
   EDITOR.status_message[0] = '\0';
   EDITOR.status_message_time = 0;
 
-  if (get_window_size(&EDITOR.screen_rows, &EDITOR.screen_cols) == -1)
-    die("get_window_size");
+  if (get_window_size(&EDITOR.screen_rows, &EDITOR.screen_cols) == -1) {
+    EDITOR.screen_rows = 24;
+    EDITOR.screen_cols = 80;
+  }
   EDITOR.screen_rows -= 2;
 }
