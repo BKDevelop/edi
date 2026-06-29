@@ -25,6 +25,7 @@ void init_editor() {
   EDITOR.row = NULL;
   EDITOR.filename = NULL;
   EDITOR.file_modified = false;
+  EDITOR.quit_times = EDI_QUIT_TIMES;
   EDITOR.status_message[0] = '\0';
   EDITOR.status_message_time = 0;
 

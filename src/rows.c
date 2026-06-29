@@ -190,6 +190,8 @@ void open_file(char *filename) {
     /* If file doesn't exist, treat as a new empty buffer rather than dying. */
     if (errno == ENOENT) {
       EDITOR.file_modified = false;
+      EDITOR.quit_times = EDI_QUIT_TIMES;
+      refresh_screen();
       return;
     }
     die("open_file");
@@ -231,7 +233,9 @@ void save_file() {
         close(fd);
         free(write_buffer);
         EDITOR.file_modified = false;
+        EDITOR.quit_times = EDI_QUIT_TIMES;
         set_status_message("%d bytes written to disk", length);
+        refresh_screen();
         return;
       }
     }
@@ -262,7 +266,7 @@ void editor_find() {
   }
 
   if (!found)
-    set_status_message("\'%s\' not found.");
+    set_status_message("'%s' not found.", query);
 
   free(query);
 }

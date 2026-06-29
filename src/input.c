@@ -161,8 +161,6 @@ void move_cursor(int key_pressed) {
 }
 
 void process_keypress() {
-  static int quit_times = EDI_QUIT_TIMES;
-
   int key_pressed = read_keypress();
 
   switch (key_pressed) {
@@ -171,11 +169,11 @@ void process_keypress() {
     break;
 
   case CTRL_KEY('q'):
-    if (EDITOR.file_modified && quit_times > 0) {
+    if (EDITOR.file_modified && EDITOR.quit_times > 0) {
       set_status_message("WARNING: File has unsaved changes. "
                          "Press Ctrl-Q %d more times to quit.",
-                         quit_times);
-      quit_times--;
+                         EDITOR.quit_times);
+      EDITOR.quit_times--;
       return;
     }
     clear_screen_for_quit();
@@ -236,5 +234,5 @@ void process_keypress() {
     insert_char(key_pressed);
   }
 
-  quit_times = EDI_QUIT_TIMES;
+  EDITOR.quit_times = EDI_QUIT_TIMES;
 }

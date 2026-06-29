@@ -42,6 +42,7 @@ struct editor_config {
   time_t status_message_time;
   char *filename;
   bool file_modified;
+  int quit_times;
   int number_of_rows;
   editor_row *row;
 
