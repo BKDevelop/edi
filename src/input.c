@@ -1,6 +1,7 @@
 #include "../include/input.h"
 #include "../include/terminal.h"
 #include "../include/rows.h"
+#include "../include/input.h"
 
 #include <unistd.h>
 #include <errno.h>
@@ -160,6 +161,114 @@ void move_cursor(int key_pressed) {
     EDITOR.cursor_x = row_length;
 }
 
+static char *get_word_under_cursor() {
+  if (EDITOR.cursor_y >= EDITOR.number_of_rows)
+    return NULL;
+  editor_row *row = &EDITOR.row[EDITOR.cursor_y];
+  if (row->size == 0)
+    return NULL;
+
+  int cx = EDITOR.cursor_x;
+  if (cx >= row->size)
+    cx = row->size - 1;
+  int start = cx;
+  while (start > 0 && (isalnum(row->chars[start - 1]) || row->chars[start - 1] == '_'))
+    start--;
+  int end = cx;
+  while (end < row->size && (isalnum(row->chars[end]) || row->chars[end] == '_'))
+    end++;
+  if (end <= start)
+    return NULL;
+  int len = end - start;
+  char *s = malloc(len + 1);
+  memcpy(s, &row->chars[start], len);
+  s[len] = '\0';
+  return s;
+}
+
+static int find_next_occurrence_from(int start_row, int start_col, const char *query, int *out_row, int *out_col) {
+  int rows = EDITOR.number_of_rows;
+  for (int r = start_row; r < rows; r++) {
+    editor_row *row = &EDITOR.row[r];
+    char *found = NULL;
+    if (r == start_row) {
+      if (start_col < row->size)
+        found = strstr(&row->chars[start_col], query);
+    } else {
+      found = strstr(row->chars, query);
+    }
+    if (found) {
+      *out_row = r;
+      *out_col = found - row->chars;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+void add_next_occurrence() {
+  char *q = get_word_under_cursor();
+  if (!q) {
+    set_status_message("No word under cursor");
+    return;
+  }
+
+  int search_row = EDITOR.cursor_y;
+  int search_col = EDITOR.cursor_x + 1;
+  if (EDITOR.multicursor_count > 0) {
+    /* start after last multicursor */
+    search_row = EDITOR.multicursors[EDITOR.multicursor_count - 1].y;
+    search_col = EDITOR.multicursors[EDITOR.multicursor_count - 1].x + 1;
+  }
+
+  int r, c;
+  if (find_next_occurrence_from(search_row, search_col, q, &r, &c)) {
+    EDITOR.multicursors = realloc(EDITOR.multicursors, sizeof(*EDITOR.multicursors) * (EDITOR.multicursor_count + 1));
+    EDITOR.multicursors[EDITOR.multicursor_count].x = c;
+    EDITOR.multicursors[EDITOR.multicursor_count].y = r;
+    EDITOR.multicursor_count++;
+    set_status_message("Added cursor at %d:%d", r + 1, c + 1);
+  } else {
+    set_status_message("No more occurrences");
+  }
+  free(q);
+}
+
+void skip_next_occurrence() {
+  char *q = get_word_under_cursor();
+  if (!q) {
+    set_status_message("No word under cursor");
+    return;
+  }
+
+  int search_row = EDITOR.cursor_y;
+  int search_col = EDITOR.cursor_x + 1;
+  if (EDITOR.multicursor_count > 0) {
+    search_row = EDITOR.multicursors[EDITOR.multicursor_count - 1].y;
+    search_col = EDITOR.multicursors[EDITOR.multicursor_count - 1].x + 1;
+  }
+
+  int r1, c1;
+  if (!find_next_occurrence_from(search_row, search_col, q, &r1, &c1)) {
+    set_status_message("No more occurrences to skip");
+    free(q);
+    return;
+  }
+  /* find the following occurrence after the one we skipped */
+  int r2, c2;
+  if (find_next_occurrence_from(r1, c1 + 1, q, &r2, &c2)) {
+    EDITOR.multicursors = realloc(EDITOR.multicursors, sizeof(*EDITOR.multicursors) * (EDITOR.multicursor_count + 1));
+    EDITOR.multicursors[EDITOR.multicursor_count].x = c2;
+    EDITOR.multicursors[EDITOR.multicursor_count].y = r2;
+    EDITOR.multicursor_count++;
+    set_status_message("Added cursor at %d:%d (skipped one)", r2 + 1, c2 + 1);
+  } else {
+    set_status_message("No further occurrences after skipped one");
+  }
+  free(q);
+}
+
+
 void process_keypress() {
   int key_pressed = read_keypress();
 
@@ -224,6 +333,22 @@ void process_keypress() {
 
   case CTRL_KEY('f'):
     editor_find();
+    break;
+
+  case CTRL_KEY('k'):
+    /* start chord: await Ctrl-D to skip next occurrence */
+    EDITOR.awaiting_ctrl_k = 1;
+    set_status_message("Chord: press Ctrl-D to skip next occurrence");
+    return;
+
+  case CTRL_KEY('d'):
+    if (EDITOR.awaiting_ctrl_k) {
+      /* chord Ctrl-K then Ctrl-D => skip occurrence */
+      skip_next_occurrence();
+      EDITOR.awaiting_ctrl_k = 0;
+    } else {
+      add_next_occurrence();
+    }
     break;
 
   case CTRL_KEY('s'):

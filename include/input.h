@@ -7,5 +7,7 @@ int read_keypress();
 void process_keypress();
 char *editor_prompt(char *prompt);
 void move_cursor(int key_pressed);
+void add_next_occurrence();
+void skip_next_occurrence();
 
 #endif /* INPUT_H */

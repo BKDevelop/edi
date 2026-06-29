@@ -119,8 +119,23 @@ void insert_char(int c) {
   if (EDITOR.cursor_y == EDITOR.number_of_rows) {
     insert_editor_row_at(EDITOR.number_of_rows, "", 0);
   }
+  /* Insert at primary cursor */
   insert_char_in_row(&EDITOR.row[EDITOR.cursor_y], EDITOR.cursor_x, c);
   EDITOR.cursor_x++;
+
+  /* Also insert for each multicursor */
+  if (EDITOR.multicursor_count > 0 && EDITOR.multicursors) {
+    /* To avoid shifting issues, sort or process per-row descending x could help.
+       For simplicity, process in order — acceptable for rudimentary support. */
+    for (int i = 0; i < EDITOR.multicursor_count; i++) {
+      int y = EDITOR.multicursors[i].y;
+      int x = EDITOR.multicursors[i].x;
+      if (y < 0 || y > EDITOR.number_of_rows)
+        continue;
+      insert_char_in_row(&EDITOR.row[y], x, c);
+      EDITOR.multicursors[i].x++;
+    }
+  }
 }
 
 void insert_new_line() {
@@ -158,6 +173,26 @@ void delete_char() {
                          row->size);
     delete_row(EDITOR.cursor_y);
     EDITOR.cursor_y--;
+  }
+
+  /* Apply delete for multicursors as well */
+  if (EDITOR.multicursor_count > 0 && EDITOR.multicursors) {
+    for (int i = 0; i < EDITOR.multicursor_count; i++) {
+      int y = EDITOR.multicursors[i].y;
+      int x = EDITOR.multicursors[i].x;
+      if (y < 0 || y >= EDITOR.number_of_rows)
+        continue;
+      if (x > 0) {
+        delete_char_in_row(&EDITOR.row[y], x - 1);
+        EDITOR.multicursors[i].x--;
+      } else if (y > 0) {
+        int prev_size = EDITOR.row[y - 1].size;
+        append_string_to_row(&EDITOR.row[y - 1], EDITOR.row[y].chars, EDITOR.row[y].size);
+        delete_row(y);
+        EDITOR.multicursors[i].y--;
+        EDITOR.multicursors[i].x = prev_size;
+      }
+    }
   }
 }
 

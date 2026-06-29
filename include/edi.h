@@ -46,6 +46,13 @@ struct editor_config {
   int number_of_rows;
   editor_row *row;
 
+  int multicursor_count;
+  struct {
+    int x;
+    int y;
+  } *multicursors;
+  int awaiting_ctrl_k;
+
   struct termios original_terminal_state;
 };
 

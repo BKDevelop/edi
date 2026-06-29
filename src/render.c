@@ -5,12 +5,72 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
+#include <ctype.h>
 
 void write_buffer(struct append_buffer *ab) {
   write(STDOUT_FILENO, ab->b, ab->len);
   append_buffer_free(ab);
+}
+
+static char *get_word_under_cursor(int *out_len) {
+  if (EDITOR.cursor_y >= EDITOR.number_of_rows)
+    return NULL;
+  editor_row *row = &EDITOR.row[EDITOR.cursor_y];
+  if (row->size == 0)
+    return NULL;
+
+  int cx = EDITOR.cursor_x;
+  if (cx >= row->size)
+    cx = row->size - 1;
+
+  int start = cx;
+  while (start > 0 && (isalnum((unsigned char)row->chars[start - 1]) || row->chars[start - 1] == '_'))
+    start--;
+  int end = cx;
+  while (end < row->size && (isalnum((unsigned char)row->chars[end]) || row->chars[end] == '_'))
+    end++;
+  if (end <= start)
+    return NULL;
+
+  int len = end - start;
+  char *s = malloc(len + 1);
+  memcpy(s, &row->chars[start], len);
+  s[len] = '\0';
+  *out_len = len;
+  return s;
+}
+
+static int find_next_render_occurrence(int start_row, int start_col, const char *query, int *out_row, int *out_col) {
+  int rows = EDITOR.number_of_rows;
+  for (int r = start_row; r < rows; r++) {
+    editor_row *row = &EDITOR.row[r];
+    int search_render = cursor_x_to_render_x(row, start_col);
+    if (search_render > row->render_size)
+      search_render = row->render_size;
+    char *found = NULL;
+    if (search_render < row->render_size)
+      found = strstr(&row->render[search_render], query);
+    if (found) {
+      *out_row = r;
+      *out_col = found - row->render;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int is_multicursor_start(editor_row *row, int file_row, int render_index) {
+  for (int i = 0; i < EDITOR.multicursor_count; i++) {
+    if (EDITOR.multicursors[i].y != file_row)
+      continue;
+    int start_render = cursor_x_to_render_x(row, EDITOR.multicursors[i].x);
+    if (start_render == render_index)
+      return 1;
+  }
+  return 0;
 }
 
 void draw_welcome_message(struct append_buffer *ab) {
@@ -34,7 +94,48 @@ void draw_welcome_message(struct append_buffer *ab) {
   append_buffer_append(ab, welcome_string, welcome_length);
 }
 
+static int is_multicursor_render_start(editor_row *row, int file_row, int render_index) {
+  for (int i = 0; i < EDITOR.multicursor_count; i++) {
+    if (EDITOR.multicursors[i].y != file_row)
+      continue;
+    int start_render = cursor_x_to_render_x(row, EDITOR.multicursors[i].x);
+    if (start_render == render_index)
+      return 1;
+  }
+  return 0;
+}
+
+static int get_pending_match_position(int *out_row, int *out_col, int *out_len) {
+  int query_len;
+  char *query = get_word_under_cursor(&query_len);
+  if (!query)
+    return 0;
+
+  int search_row = EDITOR.cursor_y;
+  int search_col = EDITOR.cursor_x + 1;
+  if (EDITOR.multicursor_count > 0) {
+    search_row = EDITOR.multicursors[EDITOR.multicursor_count - 1].y;
+    search_col = EDITOR.multicursors[EDITOR.multicursor_count - 1].x + 1;
+  }
+
+  int row, col;
+  int found = find_next_render_occurrence(search_row, search_col, query, &row, &col);
+  free(query);
+  if (!found)
+    return 0;
+
+  *out_row = row;
+  *out_col = col;
+  *out_len = query_len;
+  return 1;
+}
+
 void draw_rows(struct append_buffer *ab) {
+  int pending_row = -1;
+  int pending_col = -1;
+  int pending_len = 0;
+  get_pending_match_position(&pending_row, &pending_col, &pending_len);
+
   for (int y = 0; y < EDITOR.screen_rows; y++) {
     int file_row = y + EDITOR.row_offset;
     if (file_row >= EDITOR.number_of_rows) {
@@ -44,13 +145,30 @@ void draw_rows(struct append_buffer *ab) {
         append_buffer_append(ab, "~", 1);
       }
     } else {
-      int len = EDITOR.row[file_row].render_size - EDITOR.col_offset;
+      editor_row *row = &EDITOR.row[file_row];
+      int len = row->render_size - EDITOR.col_offset;
       if (len < 0)
         len = 0;
       if (len > EDITOR.screen_cols)
         len = EDITOR.screen_cols;
-      append_buffer_append(ab, &EDITOR.row[file_row].render[EDITOR.col_offset],
-                           len);
+
+      for (int i = 0; i < len; i++) {
+        int render_index = i + EDITOR.col_offset;
+        int in_pending = (file_row == pending_row && render_index >= pending_col && render_index < pending_col + pending_len);
+        int is_accepted = is_multicursor_render_start(row, file_row, render_index);
+
+        if (in_pending) {
+          append_buffer_append(ab, "\x1b[43m", 5);
+          append_buffer_append(ab, &row->render[render_index], 1);
+          append_buffer_append(ab, "\x1b[0m", 4);
+        } else if (is_accepted) {
+          append_buffer_append(ab, "\x1b[45m", 5);
+          append_buffer_append(ab, &row->render[render_index], 1);
+          append_buffer_append(ab, "\x1b[0m", 4);
+        } else {
+          append_buffer_append(ab, &row->render[render_index], 1);
+        }
+      }
     }
 
     append_buffer_append(ab, "\x1b[K", 3);
